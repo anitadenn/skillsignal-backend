@@ -68,6 +68,12 @@ Successful responses retain this shape:
       "github_metadata_repositories": 1,
       "github_repositories": 2,
       "github_points": 32,
+      "evidence_confidence": {
+        "level": "stronger",
+        "source_count": 2,
+        "explanation": "Matching signals appear in both sources, with repeated matches in at least one source.",
+        "is_statistical_probability": false
+      },
       "evidence": {
         "resume_terms": ["python"],
         "github_language_points": 24,
@@ -79,9 +85,16 @@ Successful responses retain this shape:
 }
 ```
 
-The actual response includes repository examples and all skills in the
-catalog; the empty arrays above are shortened for readability. Each skill score
-combines:
+The actual response also includes `analysis`, which provides the score scale,
+the measured and unmeasured evaluation criteria, résumé extraction and GitHub
+scan coverage, and the analyzer's limitations. Adding this field and each
+skill's `evidence_confidence` preserves the existing top-level `github_data`
+and `skill_map` response fields. The actual response includes repository
+examples and all skills in the catalog; the empty arrays above are shortened
+for readability.
+
+Each skill score is heuristic evidence points out of 100, not a percent or
+proficiency rating. It combines:
 
 - Resume matches: 15 points per distinct mention, up to 45.
 - Matching primary-language repositories: 12 points each, up to 35.
@@ -89,9 +102,11 @@ combines:
 
 Forked repositories are excluded from skill scoring. Repository evidence is
 limited to five examples per skill, while the score counts all matching
-repositories in the scan. GitHub repository information includes public repo
-counts, primary-language counts, topic counts, stars, forks, and the most
-recently updated public repositories.
+repositories in the scan. Repeated matches are reflected only through these
+scoring components and their caps; consistency is not separately scored.
+GitHub repository information includes public repo counts, primary-language
+counts, topic counts, stars, forks, and the most recently updated public
+repositories.
 
 The analyzer scans up to the 500 most recently updated repositories. If the
 profile has more, `has_more_repositories` is true and the dashboard identifies
@@ -103,11 +118,18 @@ GitHub profile snapshots are cached in backend memory for five minutes to
 reduce duplicate API calls and rate-limit pressure. Restarting the process
 clears the cache.
 
-Skill matching is phrase/keyword-based. It does not read repository source
-code, verify claims, understand context, or measure proficiency. Repeated
-resume mentions and repository metadata can also be noisy; use the evidence
-examples to review each signal rather than treating the score as a hiring or
-readiness decision.
+The `evidence_confidence.level` value is a qualitative coverage label based on
+whether matching evidence appears in the résumé, GitHub, and/or multiple
+matching instances. It is not a calibrated or statistical probability and does
+not affect the score.
+
+Skill matching is phrase/keyword-based. The analyzer can miss context,
+synonyms, and skills not named explicitly. Repository languages and metadata
+are broad project signals: it does not read source code, verify claims or
+authorship, assess code quality, or measure proficiency, years of experience,
+or skill recency. Private repositories are not included. Repository update
+dates are shown for context but are not used in scoring. Review the evidence
+examples rather than treating the score as a hiring or readiness decision.
 
 ### `POST /resume`
 

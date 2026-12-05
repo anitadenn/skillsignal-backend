@@ -250,6 +250,117 @@ METADATA_POINTS_PER_REPOSITORY = 8
 MAX_METADATA_POINTS = 20
 MAX_EVIDENCE_REPOSITORIES = 5
 
+EVALUATION_CRITERIA = [
+    {
+        "id": "resume_mentions",
+        "title": "Résumé mentions",
+        "dimension": "Technical evidence",
+        "measured": True,
+        "points_per_unit": RESUME_POINTS_PER_MENTION,
+        "max_points": MAX_RESUME_POINTS,
+        "unit": "distinct matching mention",
+        "evidence": "Skill phrases found in the extracted résumé text.",
+        "explanation": (
+            "Each distinct keyword match adds points, up to three matches. "
+            "This confirms a mention, not the context, accuracy, or depth of experience."
+        ),
+    },
+    {
+        "id": "primary_language_repositories",
+        "title": "Repository primary languages",
+        "dimension": "Practical-application proxy",
+        "measured": True,
+        "points_per_unit": LANGUAGE_POINTS_PER_REPOSITORY,
+        "max_points": MAX_LANGUAGE_POINTS,
+        "unit": "non-fork repository",
+        "evidence": "GitHub's primary-language label for a repository.",
+        "explanation": (
+            "A language label is a broad project signal. It does not inspect source "
+            "code, authorship, code quality, or the user's contribution."
+        ),
+    },
+    {
+        "id": "repository_metadata",
+        "title": "Repository project descriptions",
+        "dimension": "Practical-application proxy",
+        "measured": True,
+        "points_per_unit": METADATA_POINTS_PER_REPOSITORY,
+        "max_points": MAX_METADATA_POINTS,
+        "unit": "non-fork repository",
+        "evidence": "Matching skill phrases in repository names, descriptions, or topics.",
+        "explanation": (
+            "Matching project metadata adds points once per repository. Metadata can "
+            "be incomplete or inaccurate and is not proof that the project implements the skill."
+        ),
+    },
+    {
+        "id": "consistency",
+        "title": "Repeated signals",
+        "dimension": "Consistency",
+        "measured": True,
+        "points_per_unit": None,
+        "max_points": None,
+        "unit": "existing scoring caps",
+        "evidence": "Multiple résumé matches and matching non-fork repositories.",
+        "explanation": (
+            "Repeated matches increase the measured components until their caps. "
+            "No separate consistency bonus is added."
+        ),
+    },
+    {
+        "id": "evidence_sources",
+        "title": "Evidence source coverage",
+        "dimension": "Evidence quality",
+        "measured": True,
+        "points_per_unit": None,
+        "max_points": None,
+        "unit": "not scored",
+        "evidence": "Whether matching signals came from the résumé, GitHub, or both.",
+        "explanation": (
+            "Source coverage informs the evidence-coverage label only. It does not "
+            "add score points or verify the source content."
+        ),
+    },
+    {
+        "id": "proficiency_depth",
+        "title": "Proficiency and depth",
+        "dimension": "Depth of experience",
+        "measured": False,
+        "points_per_unit": None,
+        "max_points": None,
+        "unit": None,
+        "evidence": "Not measured by this keyword and metadata analyzer.",
+        "explanation": (
+            "The score cannot determine beginner, working, or advanced proficiency, "
+            "years of experience, or ability to work independently."
+        ),
+    },
+    {
+        "id": "code_quality_and_contributions",
+        "title": "Code quality and individual contribution",
+        "dimension": "Evidence quality",
+        "measured": False,
+        "points_per_unit": None,
+        "max_points": None,
+        "unit": None,
+        "evidence": "Repository source code, commit history, and authorship are not inspected.",
+        "explanation": (
+            "Repository presence does not establish who wrote the code or how well it works."
+        ),
+    },
+    {
+        "id": "recency",
+        "title": "Skill recency",
+        "dimension": "Recency",
+        "measured": False,
+        "points_per_unit": None,
+        "max_points": None,
+        "unit": None,
+        "evidence": "Repository update dates are shown for context but do not change scores.",
+        "explanation": "An update date is not a reliable measure of when or how a skill was used.",
+    },
+]
+
 
 @lru_cache(maxsize=128)
 def _term_pattern(term: str):
@@ -297,6 +408,35 @@ def _language_repository_count(github_data: dict, languages: tuple[str, ...]) ->
         for language, count in language_counts.items()
         if str(language).lower() in languages and isinstance(count, int)
     )
+
+
+def _evidence_confidence(
+    resume_mentions: int,
+    github_repositories: int,
+) -> dict:
+    has_resume = resume_mentions > 0
+    has_github = github_repositories > 0
+    source_count = int(has_resume) + int(has_github)
+
+    if source_count == 0:
+        level = "insufficient"
+        explanation = "No matching evidence was found in the supplied résumé or scanned public repositories."
+    elif source_count == 2 and (resume_mentions >= 2 or github_repositories >= 2):
+        level = "stronger"
+        explanation = "Matching signals appear in both sources, with repeated matches in at least one source."
+    elif source_count == 2 or resume_mentions >= 2 or github_repositories >= 2:
+        level = "moderate"
+        explanation = "There is more than one matching signal or source, but the evidence is still keyword-based."
+    else:
+        level = "limited"
+        explanation = "Only one matching signal was found. Treat this as a prompt to review the evidence, not a proficiency judgment."
+
+    return {
+        "level": level,
+        "source_count": source_count,
+        "explanation": explanation,
+        "is_statistical_probability": False,
+    }
 
 
 def extract_skills(resume_text: str, github_data: dict) -> dict:
@@ -388,6 +528,10 @@ def extract_skills(resume_text: str, github_data: dict) -> dict:
             "github_metadata_repositories": metadata_count,
             "github_repositories": github_repository_count,
             "github_points": language_points + metadata_points,
+            "evidence_confidence": _evidence_confidence(
+                resume_mentions,
+                github_repository_count,
+            ),
             "evidence": {
                 "resume_terms": resume_terms,
                 "github_language_points": language_points,

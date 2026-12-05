@@ -74,14 +74,37 @@ def _request_json(url: str, params: dict | None = None):
             detail="Could not connect to GitHub. Please try again.",
         ) from exc
     except requests.HTTPError as exc:
-        status_code = exc.response.status_code if exc.response is not None else 502
+        response = exc.response
+        status_code = response.status_code if response is not None else 502
         if status_code == 404:
             raise HTTPException(status_code=404, detail="GitHub user not found.") from exc
-        if status_code in (401, 403, 429):
+        if status_code == 401:
             raise HTTPException(
                 status_code=503,
-                detail="GitHub is rate limiting requests or rejected its API token.",
+                detail=(
+                    "GitHub rejected the configured GITHUB_TOKEN. Check that the "
+                    "Render environment variable is valid, then redeploy."
+                ),
             ) from exc
+        if status_code in (403, 429):
+            remaining = (
+                response.headers.get("X-RateLimit-Remaining")
+                if response is not None
+                else None
+            )
+            if status_code == 429 or remaining == "0":
+                detail = (
+                    "GitHub's unauthenticated API rate limit has been reached. "
+                    "Add a GITHUB_TOKEN to the backend hosting environment and redeploy."
+                    if not os.environ.get("GITHUB_TOKEN")
+                    else "GitHub's API rate limit has been reached. Try again after the limit resets."
+                )
+            else:
+                detail = (
+                    "GitHub denied this API request. Check the token's access to "
+                    "public profile and repository data, or try again later."
+                )
+            raise HTTPException(status_code=503, detail=detail) from exc
         raise HTTPException(status_code=502, detail="GitHub could not be reached.") from exc
 
     try:

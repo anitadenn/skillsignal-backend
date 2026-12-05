@@ -1,14 +1,21 @@
-from fastapi import APIRouter, UploadFile, File
-import shutil
-from app.services.resume_parser import parse_resume
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from app.services.resume_parser import (
+    InvalidResumeError,
+    ResumeTooLargeError,
+    MAX_RESUME_SIZE,
+    parse_resume,
+)
 
 router = APIRouter()
 
 @router.post("/resume")
 def upload_resume(file: UploadFile = File(...)):
-    file_path = f"temp_{file.filename}"
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    contents = file.file.read(MAX_RESUME_SIZE + 1)
+    try:
+        text = parse_resume(contents)
+    except ResumeTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except InvalidResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    text = parse_resume(file_path)
     return {"extracted_text": text[:1000]}

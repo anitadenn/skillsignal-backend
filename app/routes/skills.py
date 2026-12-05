@@ -1,8 +1,12 @@
-from fastapi import APIRouter, UploadFile, File, Form
-from app.services.resume_parser import parse_resume
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from app.services.github_analyzer import analyze_github
+from app.services.resume_parser import (
+    InvalidResumeError,
+    ResumeTooLargeError,
+    MAX_RESUME_SIZE,
+    parse_resume,
+)
 from app.services.skill_extractor import extract_skills
-import shutil
 
 router = APIRouter()
 
@@ -11,18 +15,15 @@ def analyze_skills(
     github_username: str = Form(...),
     resume_file: UploadFile = File(...)
 ):
-    # Save uploaded resume to a temporary file
-    file_path = f"temp_{resume_file.filename}"
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(resume_file.file, buffer)
+    contents = resume_file.file.read(MAX_RESUME_SIZE + 1)
+    try:
+        resume_text = parse_resume(contents)
+    except ResumeTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except InvalidResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # Extract text from resume
-    resume_text = parse_resume(file_path)
-
-    # Fetch GitHub data
     github_data = analyze_github(github_username)
-
-    # Generate skill map
     skill_map = extract_skills(resume_text, github_data)
 
     return {

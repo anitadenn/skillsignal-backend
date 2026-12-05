@@ -1,8 +1,8 @@
 # SkillSignal backend
 
 SkillSignal's backend is a FastAPI service. It accepts a PDF resume, extracts
-its text, looks up the primary languages in a public GitHub user's repositories,
-and returns a skill map for the React dashboard.
+its text, looks up a public GitHub profile and repository metadata, and returns
+a skill map with evidence details for the React dashboard.
 
 ## Requirements
 
@@ -45,28 +45,69 @@ Successful responses retain this shape:
 ```json
 {
   "github_data": {
-    "repo_count": 2,
-    "languages": {
-      "Python": 1,
-      "JavaScript": 1
-    }
+    "username": "octocat",
+    "repo_count": 8,
+    "scanned_repo_count": 8,
+    "followers": 5,
+    "total_stars": 21,
+    "total_forks": 3,
+    "languages": {"Python": 3, "JavaScript": 2},
+    "top_topics": [{"name": "api", "repositories": 2}],
+    "repositories": []
   },
   "skill_map": {
     "python": {
-      "score": 100,
+      "label": "Python",
+      "category": "Backend",
+      "score": 62,
       "resume": true,
-      "github": 1
+      "github": 2,
+      "resume_mentions": 2,
+      "resume_points": 30,
+      "github_language_repositories": 2,
+      "github_metadata_repositories": 1,
+      "github_repositories": 2,
+      "github_points": 32,
+      "evidence": {
+        "resume_terms": ["python"],
+        "github_language_points": 24,
+        "github_metadata_points": 8,
+        "repositories": []
+      }
     }
   }
 }
 ```
 
-The full `skill_map` contains the skills recognized by
-`app/services/skill_extractor.py`. A resume keyword match contributes 40
-points. GitHub language counts are normalized against the most common
-recognized language and contribute up to 60 points. Scores are estimates, not
-a measure of proficiency: resume matching is keyword-based, and GitHub uses
-each repository's primary language rather than inspecting source files.
+The actual response includes repository examples and all skills in the
+catalog; the empty arrays above are shortened for readability. Each skill score
+combines:
+
+- Resume matches: 15 points per distinct mention, up to 45.
+- Matching primary-language repositories: 12 points each, up to 35.
+- Matching repository names, descriptions, or topics: 8 points each, up to 20.
+
+Forked repositories are excluded from skill scoring. Repository evidence is
+limited to five examples per skill, while the score counts all matching
+repositories in the scan. GitHub repository information includes public repo
+counts, primary-language counts, topic counts, stars, forks, and the most
+recently updated public repositories.
+
+The analyzer scans up to the 500 most recently updated repositories. If the
+profile has more, `has_more_repositories` is true and the dashboard identifies
+the sample size. An optional `GITHUB_TOKEN` environment variable raises the
+GitHub API rate limit; keep the token on the backend and never expose it to
+Vite/client-side code.
+
+GitHub profile snapshots are cached in backend memory for five minutes to
+reduce duplicate API calls and rate-limit pressure. Restarting the process
+clears the cache.
+
+Skill matching is phrase/keyword-based. It does not read repository source
+code, verify claims, understand context, or measure proficiency. Repeated
+resume mentions and repository metadata can also be noisy; use the evidence
+examples to review each signal rather than treating the score as a hiring or
+readiness decision.
 
 ### `POST /resume`
 
@@ -75,14 +116,17 @@ characters of extracted text.
 
 ### `GET /github/{username}`
 
-Returns a public user's repository count and primary-language counts.
+Returns public profile counts, a bounded scan of repository details, language
+and topic aggregates, and repository stars/forks. GitHub rate limits and
+network failures are returned as explicit API errors.
 
 ### `POST /newsletter`
 
 Accepts JSON such as `{"email":"person@example.com"}`. Valid addresses are
 normalized and stored in the local SQLite database at
-`data/newsletter.sqlite3`. Duplicate subscriptions return HTTP 409. This demo
-does not send email or connect to a newsletter provider.
+`data/newsletter.sqlite3`. Repeated sign-ups are idempotent and do not reveal
+whether an address was already on the list. This demo does not send email or
+connect to a newsletter provider.
 
 To select another database location, set `SKILLSIGNAL_NEWSLETTER_DB` before
 starting Uvicorn:
@@ -102,14 +146,42 @@ flow, and unsubscribe mechanism before using the newsletter with real users.
 - Resume uploads are size-limited, checked for a PDF signature, parsed in
   memory, and are not written to an application-managed file.
 - GitHub usernames are validated before use in API requests. Requests have
-  connection/read timeouts, and upstream errors are returned as API errors.
+  connection/read timeouts, bounded pagination, and optional backend-only
+  token authentication; upstream errors are returned as API errors.
 - CORS allows the Vite development origins `localhost:5173` and
-  `127.0.0.1:5173`. Update `app/main.py` deliberately when deploying a frontend
-  on another origin.
+  `127.0.0.1:5173`. For deployment, configure the exact frontend origins as a
+  comma-separated `SKILLSIGNAL_CORS_ORIGINS` environment variable rather than
+  enabling wildcard origins.
 - `app/routes/` defines HTTP endpoints; `app/services/` contains PDF parsing,
   GitHub lookup, and skill scoring.
+
+## Before a public deployment
+
+This repository is a local-development-ready demo, not a fully operated
+production service. Before making it public:
+
+- Serve the API and frontend over HTTPS. Set `SKILLSIGNAL_CORS_ORIGINS` to the
+  exact production frontend origin.
+- Add per-IP/user request limits and an overall upload/body limit at the
+  reverse proxy; the API currently has no user authentication or distributed
+  rate limiter.
+- Keep any `GITHUB_TOKEN` in the backend's secret manager, never in the
+  frontend build or source control. Monitor upstream API limits and failures.
+- Move newsletter subscriptions to a managed, access-controlled database with
+  backups and a documented retention policy. Configure verified opt-in,
+  unsubscribe handling, and a mail delivery provider before sending email.
+- Provide a privacy notice and deletion process for any stored personal data.
+- Review score thresholds, skill phrases, and roadmap links against real users
+  and clearly retain the explanation that scores are heuristic evidence—not
+  validated assessments of skill, employability, or readiness.
 
 ## Dependencies
 
 The runtime packages are listed in [`requirements.txt`](requirements.txt):
 FastAPI, Uvicorn, pdfplumber, Requests, and python-multipart.
+
+Run the backend unit tests from this directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```

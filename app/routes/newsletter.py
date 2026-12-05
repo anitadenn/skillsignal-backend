@@ -46,14 +46,9 @@ def subscribe_to_newsletter(subscription: NewsletterSubscription):
                     """
                 )
                 connection.execute(
-                    "INSERT INTO newsletter_subscribers (email) VALUES (?)",
+                    "INSERT OR IGNORE INTO newsletter_subscribers (email) VALUES (?)",
                     (email,),
                 )
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="This email is already on the signup list.",
-        ) from exc
     except (OSError, sqlite3.Error) as exc:
         raise HTTPException(
             status_code=503,
@@ -63,7 +58,7 @@ def subscribe_to_newsletter(subscription: NewsletterSubscription):
     return {
         "status": "subscribed",
         "message": (
-            "Thanks for joining. This demo stores your signup locally; "
-            "newsletter email delivery is not configured."
+            "Thanks for your interest. If you already signed up, you're all set. "
+            "This demo stores signups locally; newsletter email delivery is not configured."
         ),
     }
